@@ -23,8 +23,16 @@ $extraCss = $extraCss ?? null;
             <nav class="nav">
                 <a href="index.php">Dashboard</a>
                 <a href="rooms.php">Empty Rooms</a>
-<?php if (isset($_SESSION['name'])): ?>
-                <span class="nav-user"><?= htmlspecialchars($_SESSION['name']) ?></span>
+<?php if (is_logged_in()): ?>
+<?php if (!empty($_SESSION['is_admin'])): ?>
+                <a href="index.php#admin-panel">Admin Panel</a>
+<?php endif; ?>
+<?php
+    $navRoleLabel = !empty($_SESSION['is_admin'])
+        ? 'Admin'
+        : (($_SESSION['role'] ?? '') === 'SIC_STAFF' ? 'SIC Staff' : 'Student');
+?>
+                <span class="nav-user"><?= htmlspecialchars((string) ($_SESSION['name'] ?? ''), ENT_QUOTES, 'UTF-8') ?> (<?= htmlspecialchars($navRoleLabel, ENT_QUOTES, 'UTF-8') ?>)</span>
                 <a href="logout.php">Logout</a>
 <?php else: ?>
                 <a href="login.php">Login</a>

@@ -1,17 +1,15 @@
 <?php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-
-if (!isset($_SESSION['user_id'])) {
-    header('Location: login.php');
-    exit;
-}
+require_once __DIR__ . '/includes/auth_check.php';
+$auth = require_login();
 
 require __DIR__ . '/config/db.php';
 
-$userId = $_SESSION['user_id'];
-$role = $_SESSION['role'];
+$userId = (int) $auth['user_id'];
+$role = (string) $auth['role'];
+$isAdmin = !empty($auth['is_admin']);
+$adminId = $auth['admin_id'] !== null ? (int) $auth['admin_id'] : null;
+$userName = (string) $auth['name'];
+$roleLabel = $isAdmin ? 'Admin' : ($role === 'SIC_STAFF' ? 'SIC Staff' : 'Student');
 
 $stmt = $pdo->prepare("
     SELECT COUNT(TICKET.ticket_id) AS total_tickets,
@@ -65,12 +63,56 @@ $stmt = $pdo->prepare("
 $stmt->execute([':role' => $role, ':uid' => $userId]);
 $documentRequests = $stmt->fetchAll();
 
+$adminSummary = null;
+if ($isAdmin) {
+    $stmt = $pdo->prepare("
+        SELECT
+            COUNT(u.user_id) AS total_users,
+            COALESCE(SUM(u.role = 'STUDENT'), 0) AS total_students,
+            COALESCE(SUM(u.role = 'SIC_STAFF'), 0) AS total_staff
+        FROM `USER` AS u
+    ");
+    $stmt->execute();
+    $adminSummary = $stmt->fetch();
+}
+
 $pageTitle = 'Dashboard';
 $extraCss = 'assets/css/dashboard.css';
 require __DIR__ . '/includes/header.php';
 ?>
 
-<h1 class="page-heading">Dashboard</h1>
+<div class="dashboard-welcome">
+    <h1 class="page-heading">Dashboard</h1>
+    <p class="dashboard-role-note">
+        Signed in as <strong><?= htmlspecialchars($userName, ENT_QUOTES, 'UTF-8') ?></strong>
+        <span class="badge <?= $isAdmin ? 'badge-pending' : ($role === 'SIC_STAFF' ? 'badge-processing' : 'badge-solved') ?>">
+            <?= htmlspecialchars($roleLabel, ENT_QUOTES, 'UTF-8') ?>
+        </span>
+    </p>
+</div>
+
+<?php if ($isAdmin && $adminSummary !== null): ?>
+<section id="admin-panel" class="card dashboard-section">
+    <h2 class="section-title">Admin Overview</h2>
+    <p class="list-meta" style="margin: 0 0 12px;">
+        Admin ID: <?= (int) $adminId ?> — Viewing system-wide portal counts and all tickets/requests.
+    </p>
+    <div class="stats-grid" style="margin-bottom: 0;">
+        <div class="card stat-card">
+            <span class="stat-label">Registered Users</span>
+            <span class="stat-value"><?= (int) $adminSummary['total_users'] ?></span>
+        </div>
+        <div class="card stat-card stat-solved">
+            <span class="stat-label">Students</span>
+            <span class="stat-value"><?= (int) $adminSummary['total_students'] ?></span>
+        </div>
+        <div class="card stat-card stat-processing">
+            <span class="stat-label">SIC Staff</span>
+            <span class="stat-value"><?= (int) $adminSummary['total_staff'] ?></span>
+        </div>
+    </div>
+</section>
+<?php endif; ?>
 
 <div class="stats-grid">
     <div class="card stat-card">
