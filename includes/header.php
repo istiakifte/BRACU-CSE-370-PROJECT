@@ -1,7 +1,6 @@
 <?php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+require_once __DIR__ . '/auth_check.php';
+init_session();
 
 $pageTitle = $pageTitle ?? 'BRACU SIC Portal';
 $extraCss = $extraCss ?? null;
@@ -29,6 +28,7 @@ $extraCss = $extraCss ?? null;
                 <a href="logout.php">Logout</a>
 <?php else: ?>
                 <a href="login.php">Login</a>
+                <a href="register.php">Register</a>
 <?php endif; ?>
             </nav>
         </div>
