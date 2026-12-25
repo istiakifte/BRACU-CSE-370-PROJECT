@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+// Empty Classroom Finder: shows fully and partially free classrooms for a selected day and time slot.
 
 require_once __DIR__ . '/includes/auth_check.php';
 
