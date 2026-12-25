@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+// Canteen Menu & Ordering: view menu availability, place orders safely under concurrency, and cancel orders.
 
 require_once __DIR__ . '/includes/auth_check.php';
 require_once __DIR__ . '/includes/csrf.php';
