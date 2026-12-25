@@ -272,25 +272,44 @@ $onlyAvailable = ($availabilityFilter === 'available') ? 1 : 0;
 $itemSearchLike = '%' . $itemSearch . '%';
 
 $stmt = $pdo->prepare("
-    SELECT COUNT(*) AS total_items,
-        COALESCE(SUM(CASE WHEN MENU_ITEM.quantity_available > 0 THEN 1 ELSE 0 END), 0) AS available_items,
-        COALESCE(SUM(CASE WHEN MENU_ITEM.quantity_available = 0 THEN 1 ELSE 0 END), 0) AS out_of_stock_items,
-        (
-            SELECT COUNT(*)
-            FROM ORDERS
-            WHERE (:role_orders = 'SIC_STAFF' OR ORDERS.student_id = :uid_orders)
-        ) AS total_orders
+    SELECT COUNT(*) AS total_items
     FROM MENU_ITEM
+");
+$stmt->execute();
+$totalItems = (int) $stmt->fetchColumn();
+
+$stmt = $pdo->prepare("
+    SELECT COUNT(*) AS available_items
+    FROM MENU_ITEM
+    WHERE MENU_ITEM.quantity_available > 0
+");
+$stmt->execute();
+$availableItems = (int) $stmt->fetchColumn();
+
+$stmt = $pdo->prepare("
+    SELECT COUNT(*) AS out_of_stock_items
+    FROM MENU_ITEM
+    WHERE MENU_ITEM.quantity_available = 0
+");
+$stmt->execute();
+$outOfStockItems = (int) $stmt->fetchColumn();
+
+$stmt = $pdo->prepare("
+    SELECT COUNT(*) AS total_orders
+    FROM ORDERS
+    WHERE (:role_orders = 'SIC_STAFF' OR ORDERS.student_id = :uid_orders)
 ");
 $stmt->execute([
     ':role_orders' => $role,
     ':uid_orders' => $userId,
 ]);
-$summaryStats = $stmt->fetch() ?: [
-    'total_items' => 0,
-    'available_items' => 0,
-    'out_of_stock_items' => 0,
-    'total_orders' => 0,
+$totalOrders = (int) $stmt->fetchColumn();
+
+$summaryStats = [
+    'total_items' => $totalItems,
+    'available_items' => $availableItems,
+    'out_of_stock_items' => $outOfStockItems,
+    'total_orders' => $totalOrders,
 ];
 
 $stmt = $pdo->prepare("
@@ -301,9 +320,9 @@ $stmt = $pdo->prepare("
         `USER`.name AS staff_name
     FROM MENU_ITEM
     LEFT JOIN `USER` ON `USER`.user_id = MENU_ITEM.staff_id
-    WHERE (:item_search = '' OR MENU_ITEM.item_name LIKE :item_search_like)
+    WHERE (:item_search = '' OR LOWER(MENU_ITEM.item_name) LIKE LOWER(:item_search_like))
         AND (:only_available = 0 OR MENU_ITEM.quantity_available > 0)
-    ORDER BY (MENU_ITEM.quantity_available > 0) DESC, MENU_ITEM.item_name ASC
+    ORDER BY MENU_ITEM.quantity_available DESC, MENU_ITEM.item_name ASC
 ");
 $stmt->execute([
     ':item_search' => $itemSearch,
@@ -319,12 +338,12 @@ if ($role === 'SIC_STAFF' || $isAdmin) {
             ORDERS.order_time,
             MENU_ITEM.item_name,
             MENU_ITEM.price AS unit_price,
-            (MENU_ITEM.price * ORDERS.quantity) AS line_total,
+            ROUND(MENU_ITEM.price * ORDERS.quantity, 2) AS line_total,
             `USER`.name AS student_name,
             `USER`.bracu_id AS student_bracu_id
         FROM ORDERS
-        JOIN MENU_ITEM ON MENU_ITEM.item_id = ORDERS.item_id
-        JOIN `USER` ON `USER`.user_id = ORDERS.student_id
+        INNER JOIN MENU_ITEM ON MENU_ITEM.item_id = ORDERS.item_id
+        INNER JOIN `USER` ON `USER`.user_id = ORDERS.student_id
         ORDER BY ORDERS.order_time DESC, ORDERS.order_id DESC
         LIMIT 50
     ");
@@ -336,9 +355,9 @@ if ($role === 'SIC_STAFF' || $isAdmin) {
             ORDERS.order_time,
             MENU_ITEM.item_name,
             MENU_ITEM.price AS unit_price,
-            (MENU_ITEM.price * ORDERS.quantity) AS line_total
+            ROUND(MENU_ITEM.price * ORDERS.quantity, 2) AS line_total
         FROM ORDERS
-        JOIN MENU_ITEM ON MENU_ITEM.item_id = ORDERS.item_id
+        INNER JOIN MENU_ITEM ON MENU_ITEM.item_id = ORDERS.item_id
         WHERE ORDERS.student_id = :uid
         ORDER BY ORDERS.order_time DESC, ORDERS.order_id DESC
         LIMIT 50
