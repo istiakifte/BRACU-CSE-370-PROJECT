@@ -14,15 +14,18 @@ $userId = $_SESSION['user_id'];
 $role = $_SESSION['role'];
 
 $stmt = $pdo->prepare("
-    SELECT COUNT(TICKET.ticket_id) AS total_tickets,
-        COALESCE(SUM(TICKET.status = 'Pending'), 0) AS pending_tickets,
-        COALESCE(SUM(TICKET.status = 'Processing'), 0) AS processing_tickets,
-        COALESCE(SUM(TICKET.status = 'Solved'), 0) AS solved_tickets
+    SELECT TICKET.status, COUNT(TICKET.ticket_id) AS total_tickets
     FROM TICKET
     WHERE (:role = 'SIC_STAFF' OR TICKET.student_id = :uid)
+    GROUP BY TICKET.status
 ");
 $stmt->execute([':role' => $role, ':uid' => $userId]);
-$ticketCounts = $stmt->fetch();
+
+$ticketCounts = ['total_tickets' => 0, 'pending_tickets' => 0, 'processing_tickets' => 0, 'solved_tickets' => 0];
+foreach ($stmt->fetchAll() as $row) {
+    $ticketCounts[strtolower($row['status']) . '_tickets'] = $row['total_tickets'];
+    $ticketCounts['total_tickets'] += $row['total_tickets'];
+}
 
 $stmt = $pdo->prepare("
     SELECT TICKET.ticket_id, TICKET.subject, TICKET.status, TICKET.created_at, DEPARTMENT.dept_name

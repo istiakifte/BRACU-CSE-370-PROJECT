@@ -1,19 +1,18 @@
 <?php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+declare(strict_types=1);
+// Empty Classroom Finder: shows fully and partially free classrooms for a selected day and time slot.
 
-if (!isset($_SESSION['user_id'])) {
-    header('Location: login.php');
-    exit;
-}
+require_once __DIR__ . '/includes/auth_check.php';
+
+$auth = require_login();
 
 require __DIR__ . '/config/db.php';
 
 date_default_timezone_set('Asia/Dhaka');
 
-$userId = (int) $_SESSION['user_id'];
-$role = $_SESSION['role'] ?? 'STUDENT';
+$userId = (int) $auth['user_id'];
+$role = (string) $auth['role'];
+$isAdmin = !empty($auth['is_admin']);
 
 $validDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -39,9 +38,7 @@ $startTimeInput = trim((string) ($_GET['start_time'] ?? $defaultStartTime));
 $endTimeInput = trim((string) ($_GET['end_time'] ?? $defaultEndTime));
 $minCapacityInput = trim((string) ($_GET['min_capacity'] ?? ''));
 $roomSearch = trim((string) ($_GET['search'] ?? ''));
-$defaultScope = 'all';
-$scope = $_GET['scope'] ?? $defaultScope;
-$isSearchSubmitted = isset($_GET['day']) || isset($_GET['start_time']) || isset($_GET['end_time']) || isset($_GET['min_capacity']) || isset($_GET['search']) || isset($_GET['scope']);
+$isSearchSubmitted = isset($_GET['day']) || isset($_GET['start_time']) || isset($_GET['end_time']) || isset($_GET['min_capacity']) || isset($_GET['search']);
 
 $errors = [];
 
@@ -78,92 +75,67 @@ if ($minCapacityInput !== '') {
     }
 }
 
-if (!in_array($scope, ['accessible', 'all'], true)) {
-    $scope = $defaultScope;
-}
-
-$includeAll = ($scope === 'all' || $role === 'SIC_STAFF') ? 1 : 0;
 $roomSearchLike = '%' . $roomSearch . '%';
 
 $summaryStats = [
     'total_rooms' => 0,
     'empty_rooms' => 0,
-    'accessible_empty_rooms' => 0,
     'occupied_rooms' => 0,
 ];
 $emptyRooms = [];
+$partiallyFreeRooms = [];
 $scheduleRows = [];
 
 if (empty($errors)) {
     $stmt = $pdo->prepare("
-        SELECT COUNT(*) AS total_rooms,
-            COALESCE(SUM(
-                CASE
-                    WHEN NOT EXISTS (
-                        SELECT 1
-                        FROM CLASS_SCHEDULE
-                        WHERE CLASS_SCHEDULE.room_id = ROOM.room_id
-                            AND CLASS_SCHEDULE.day_of_week = :day_empty
-                            AND CLASS_SCHEDULE.start_time < :end_empty
-                            AND CLASS_SCHEDULE.end_time > :start_empty
-                    ) THEN 1
-                    ELSE 0
-                END
-            ), 0) AS empty_rooms,
-            COALESCE(SUM(
-                CASE
-                    WHEN (
-                        EXISTS (
-                            SELECT 1
-                            FROM CAN_ACCESS
-                            WHERE CAN_ACCESS.room_id = ROOM.room_id
-                                AND (:role_access = 'SIC_STAFF' OR CAN_ACCESS.student_id = :uid_access)
-                        )
-                    ) AND NOT EXISTS (
-                        SELECT 1
-                        FROM CLASS_SCHEDULE
-                        WHERE CLASS_SCHEDULE.room_id = ROOM.room_id
-                            AND CLASS_SCHEDULE.day_of_week = :day_accessible
-                            AND CLASS_SCHEDULE.start_time < :end_accessible
-                            AND CLASS_SCHEDULE.end_time > :start_accessible
-                    ) THEN 1
-                    ELSE 0
-                END
-            ), 0) AS accessible_empty_rooms,
-            COALESCE(SUM(
-                CASE
-                    WHEN EXISTS (
-                        SELECT 1
-                        FROM CLASS_SCHEDULE
-                        WHERE CLASS_SCHEDULE.room_id = ROOM.room_id
-                            AND CLASS_SCHEDULE.day_of_week = :day_occupied
-                            AND CLASS_SCHEDULE.start_time < :end_occupied
-                            AND CLASS_SCHEDULE.end_time > :start_occupied
-                    ) THEN 1
-                    ELSE 0
-                END
-            ), 0) AS occupied_rooms
+        SELECT COUNT(*) AS total_rooms
         FROM ROOM
+    ");
+    $stmt->execute();
+    $summaryStats['total_rooms'] = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) AS empty_rooms
+        FROM ROOM
+        WHERE NOT EXISTS (
+            SELECT CLASS_SCHEDULE.schedule_id
+            FROM CLASS_SCHEDULE
+            WHERE CLASS_SCHEDULE.room_id = ROOM.room_id
+                AND CLASS_SCHEDULE.day_of_week = :day_empty
+                AND CLASS_SCHEDULE.start_time < :end_empty
+                AND CLASS_SCHEDULE.end_time > :start_empty
+        )
     ");
     $stmt->execute([
         ':day_empty' => $selectedDay,
         ':end_empty' => $endTimeSql,
         ':start_empty' => $startTimeSql,
-        ':role_access' => $role,
-        ':uid_access' => $userId,
-        ':day_accessible' => $selectedDay,
-        ':end_accessible' => $endTimeSql,
-        ':start_accessible' => $startTimeSql,
+    ]);
+    $summaryStats['empty_rooms'] = (int) $stmt->fetchColumn();
+
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) AS occupied_rooms
+        FROM ROOM
+        WHERE EXISTS (
+            SELECT CLASS_SCHEDULE.schedule_id
+            FROM CLASS_SCHEDULE
+            WHERE CLASS_SCHEDULE.room_id = ROOM.room_id
+                AND CLASS_SCHEDULE.day_of_week = :day_occupied
+                AND CLASS_SCHEDULE.start_time < :end_occupied
+                AND CLASS_SCHEDULE.end_time > :start_occupied
+        )
+    ");
+    $stmt->execute([
         ':day_occupied' => $selectedDay,
         ':end_occupied' => $endTimeSql,
         ':start_occupied' => $startTimeSql,
     ]);
-    $summaryStats = $stmt->fetch() ?: $summaryStats;
+    $summaryStats['occupied_rooms'] = (int) $stmt->fetchColumn();
 
     $stmt = $pdo->prepare("
         SELECT ROOM.room_id,
             ROOM.capacity,
-            CASE WHEN user_access.student_id IS NOT NULL THEN 1 ELSE 0 END AS has_access,
+            user_access.student_id AS access_student_id,
             (
                 SELECT MIN(next_schedule.start_time)
                 FROM CLASS_SCHEDULE AS next_schedule
@@ -181,25 +153,23 @@ if (empty($errors)) {
         LEFT JOIN CAN_ACCESS AS user_access
             ON user_access.room_id = ROOM.room_id
             AND user_access.student_id = :uid
-        WHERE (:include_all = 1 OR user_access.student_id IS NOT NULL)
-            AND (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
-            AND (:room_search = '' OR ROOM.room_id LIKE :room_search_like)
+        WHERE (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
+            AND (:room_search = '' OR UPPER(ROOM.room_id) LIKE UPPER(:room_search_like))
             AND NOT EXISTS (
-                SELECT 1
+                SELECT CLASS_SCHEDULE.schedule_id
                 FROM CLASS_SCHEDULE
                 WHERE CLASS_SCHEDULE.room_id = ROOM.room_id
                     AND CLASS_SCHEDULE.day_of_week = :day_of_week
                     AND CLASS_SCHEDULE.start_time < :end_time
                     AND CLASS_SCHEDULE.end_time > :start_time
             )
-        ORDER BY has_access DESC, ROOM.room_id ASC
+        ORDER BY user_access.student_id DESC, ROOM.room_id ASC
     ");
     $stmt->execute([
         ':day_next' => $selectedDay,
         ':end_next' => $endTimeSql,
         ':day_count' => $selectedDay,
         ':uid' => $userId,
-        ':include_all' => $includeAll,
         ':min_capacity' => $minCapacity,
         ':min_capacity_val' => $minCapacity,
         ':room_search' => $roomSearch,
@@ -210,69 +180,157 @@ if (empty($errors)) {
     ]);
     $emptyRooms = $stmt->fetchAll();
 
-    if ($role === 'SIC_STAFF') {
-        $stmt = $pdo->prepare("
-            SELECT ROOM.room_id,
-                ROOM.capacity,
-                CLASS_SCHEDULE.day_of_week,
-                CLASS_SCHEDULE.start_time,
-                CLASS_SCHEDULE.end_time,
-                CLASS_SCHEDULE.source,
-                CASE
-                    WHEN CLASS_SCHEDULE.start_time < :end_overlap
-                        AND CLASS_SCHEDULE.end_time > :start_overlap THEN 1
-                    ELSE 0
-                END AS overlaps_slot
-            FROM CLASS_SCHEDULE
-            JOIN ROOM ON ROOM.room_id = CLASS_SCHEDULE.room_id
-            WHERE CLASS_SCHEDULE.day_of_week = :day_of_week
-                AND (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
-                AND (:room_search = '' OR ROOM.room_id LIKE :room_search_like)
-            ORDER BY ROOM.room_id ASC, CLASS_SCHEDULE.start_time ASC
-            LIMIT 50
-        ");
-        $stmt->execute([
-            ':end_overlap' => $endTimeSql,
-            ':start_overlap' => $startTimeSql,
-            ':day_of_week' => $selectedDay,
-            ':min_capacity' => $minCapacity,
-            ':min_capacity_val' => $minCapacity,
-            ':room_search' => $roomSearch,
-            ':room_search_like' => $roomSearchLike,
-        ]);
-    } else {
-        $stmt = $pdo->prepare("
-            SELECT ROOM.room_id,
-                ROOM.capacity,
-                CLASS_SCHEDULE.day_of_week,
-                CLASS_SCHEDULE.start_time,
-                CLASS_SCHEDULE.end_time,
-                CLASS_SCHEDULE.source,
-                CASE
-                    WHEN CLASS_SCHEDULE.start_time < :end_overlap
-                        AND CLASS_SCHEDULE.end_time > :start_overlap THEN 1
-                    ELSE 0
-                END AS overlaps_slot
-            FROM CLASS_SCHEDULE
-            JOIN ROOM ON ROOM.room_id = CLASS_SCHEDULE.room_id
-            JOIN CAN_ACCESS ON CAN_ACCESS.room_id = ROOM.room_id
-            WHERE CAN_ACCESS.student_id = :uid
-                AND CLASS_SCHEDULE.day_of_week = :day_of_week
-                AND (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
-                AND (:room_search = '' OR ROOM.room_id LIKE :room_search_like)
-            ORDER BY ROOM.room_id ASC, CLASS_SCHEDULE.start_time ASC
-        ");
-        $stmt->execute([
-            ':end_overlap' => $endTimeSql,
-            ':start_overlap' => $startTimeSql,
-            ':uid' => $userId,
-            ':day_of_week' => $selectedDay,
-            ':min_capacity' => $minCapacity,
-            ':min_capacity_val' => $minCapacity,
-            ':room_search' => $roomSearch,
-            ':room_search_like' => $roomSearchLike,
-        ]);
+    $stmt = $pdo->prepare("
+        SELECT ROOM.room_id,
+            ROOM.capacity,
+            CLASS_SCHEDULE.start_time,
+            CLASS_SCHEDULE.end_time,
+            user_access.student_id AS access_student_id,
+            (
+                SELECT COUNT(*)
+                FROM CLASS_SCHEDULE AS day_schedule
+                WHERE day_schedule.room_id = ROOM.room_id
+                    AND day_schedule.day_of_week = :day_partial_count
+            ) AS classes_today
+        FROM CLASS_SCHEDULE
+        INNER JOIN ROOM ON ROOM.room_id = CLASS_SCHEDULE.room_id
+        LEFT JOIN CAN_ACCESS AS user_access
+            ON user_access.room_id = ROOM.room_id
+            AND user_access.student_id = :uid_partial
+        WHERE CLASS_SCHEDULE.day_of_week = :day_partial
+            AND CLASS_SCHEDULE.start_time < :end_partial
+            AND CLASS_SCHEDULE.end_time > :start_partial
+            AND (:min_capacity_partial = 0 OR ROOM.capacity >= :min_capacity_partial_val)
+            AND (:room_search_partial = '' OR UPPER(ROOM.room_id) LIKE UPPER(:room_search_partial_like))
+        ORDER BY user_access.student_id DESC, ROOM.room_id ASC, CLASS_SCHEDULE.start_time ASC
+    ");
+    $stmt->execute([
+        ':day_partial_count' => $selectedDay,
+        ':uid_partial' => $userId,
+        ':day_partial' => $selectedDay,
+        ':end_partial' => $endTimeSql,
+        ':start_partial' => $startTimeSql,
+        ':min_capacity_partial' => $minCapacity,
+        ':min_capacity_partial_val' => $minCapacity,
+        ':room_search_partial' => $roomSearch,
+        ':room_search_partial_like' => $roomSearchLike,
+    ]);
+    $busyRows = $stmt->fetchAll();
+
+    $searchStartTs = strtotime('1970-01-01 ' . $startTimeSql);
+    $searchEndTs = strtotime('1970-01-01 ' . $endTimeSql);
+    $minGapSeconds = 1800; // Ignore short breaks (< 30 min) such as 10-min transitions.
+
+    $busyByRoom = [];
+    foreach ($busyRows as $busyRow) {
+        $rid = (string) $busyRow['room_id'];
+        if (!isset($busyByRoom[$rid])) {
+            $busyByRoom[$rid] = [
+                'room_id' => $rid,
+                'capacity' => (int) $busyRow['capacity'],
+                'access_student_id' => $busyRow['access_student_id'],
+                'classes_today' => (int) $busyRow['classes_today'],
+                'intervals' => [],
+            ];
+        }
+        $busyByRoom[$rid]['intervals'][] = [
+            'start_ts' => strtotime('1970-01-01 ' . (string) $busyRow['start_time']),
+            'end_ts' => strtotime('1970-01-01 ' . (string) $busyRow['end_time']),
+            'start_time' => (string) $busyRow['start_time'],
+            'end_time' => (string) $busyRow['end_time'],
+        ];
     }
+
+    foreach ($busyByRoom as $roomData) {
+        $mergedBusy = [];
+        foreach ($roomData['intervals'] as $interval) {
+            $clampedStart = max($searchStartTs, $interval['start_ts']);
+            $clampedEnd = min($searchEndTs, $interval['end_ts']);
+            if ($clampedEnd <= $clampedStart) {
+                continue;
+            }
+            if (empty($mergedBusy) || $clampedStart > $mergedBusy[count($mergedBusy) - 1]['end_ts']) {
+                $mergedBusy[] = ['start_ts' => $clampedStart, 'end_ts' => $clampedEnd];
+            } else {
+                $lastIdx = count($mergedBusy) - 1;
+                if ($clampedEnd > $mergedBusy[$lastIdx]['end_ts']) {
+                    $mergedBusy[$lastIdx]['end_ts'] = $clampedEnd;
+                }
+            }
+        }
+
+        $freeWindows = [];
+        $cursorTs = $searchStartTs;
+        foreach ($mergedBusy as $busyBlock) {
+            if ($busyBlock['start_ts'] - $cursorTs >= $minGapSeconds) {
+                $freeWindows[] = [
+                    'from_ts' => $cursorTs,
+                    'to_ts' => $busyBlock['start_ts'],
+                ];
+            }
+            if ($busyBlock['end_ts'] > $cursorTs) {
+                $cursorTs = $busyBlock['end_ts'];
+            }
+        }
+        if ($searchEndTs - $cursorTs >= $minGapSeconds) {
+            $freeWindows[] = [
+                'from_ts' => $cursorTs,
+                'to_ts' => $searchEndTs,
+            ];
+        }
+
+        if (!empty($freeWindows)) {
+            $windowLabels = [];
+            foreach ($freeWindows as $win) {
+                $fromLabel = date('g:i A', $win['from_ts']);
+                $toLabel = date('g:i A', $win['to_ts']);
+                if ($win['from_ts'] === $searchStartTs) {
+                    $windowLabels[] = 'Free until ' . $toLabel;
+                } elseif ($win['to_ts'] === $searchEndTs) {
+                    $windowLabels[] = 'Free from ' . $fromLabel . ' until ' . $toLabel;
+                } else {
+                    $windowLabels[] = 'Free ' . $fromLabel . ' - ' . $toLabel;
+                }
+            }
+
+            $busyLabels = [];
+            foreach ($roomData['intervals'] as $interval) {
+                $busyLabels[] = date('g:i A', $interval['start_ts']) . ' - ' . date('g:i A', $interval['end_ts']);
+            }
+
+            $partiallyFreeRooms[] = [
+                'room_id' => $roomData['room_id'],
+                'capacity' => $roomData['capacity'],
+                'access_student_id' => $roomData['access_student_id'],
+                'classes_today' => $roomData['classes_today'],
+                'window_labels' => $windowLabels,
+                'busy_labels' => $busyLabels,
+            ];
+        }
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT ROOM.room_id,
+            ROOM.capacity,
+            CLASS_SCHEDULE.day_of_week,
+            CLASS_SCHEDULE.start_time,
+            CLASS_SCHEDULE.end_time,
+            CLASS_SCHEDULE.source
+        FROM CLASS_SCHEDULE
+        INNER JOIN ROOM ON ROOM.room_id = CLASS_SCHEDULE.room_id
+        WHERE CLASS_SCHEDULE.day_of_week = :day_of_week
+            AND (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
+            AND (:room_search = '' OR UPPER(ROOM.room_id) LIKE UPPER(:room_search_like))
+        ORDER BY ROOM.room_id ASC, CLASS_SCHEDULE.start_time ASC
+        LIMIT 50
+    ");
+    $stmt->execute([
+        ':day_of_week' => $selectedDay,
+        ':min_capacity' => $minCapacity,
+        ':min_capacity_val' => $minCapacity,
+        ':room_search' => $roomSearch,
+        ':room_search_like' => $roomSearchLike,
+    ]);
     $scheduleRows = $stmt->fetchAll();
 }
 
@@ -293,16 +351,16 @@ require __DIR__ . '/includes/header.php';
         <span class="stat-value"><?= (int) $summaryStats['total_rooms'] ?></span>
     </div>
     <div class="card stat-card stat-solved">
-        <span class="stat-label">Empty in Selected Slot</span>
+        <span class="stat-label">Empty &amp; Accessible</span>
         <span class="stat-value"><?= (int) $summaryStats['empty_rooms'] ?></span>
-    </div>
-    <div class="card stat-card stat-processing">
-        <span class="stat-label"><?= $role === 'SIC_STAFF' ? 'Student-Accessible Empty' : 'Your Accessible Empty' ?></span>
-        <span class="stat-value"><?= (int) $summaryStats['accessible_empty_rooms'] ?></span>
     </div>
     <div class="card stat-card stat-pending">
         <span class="stat-label">Occupied in Selected Slot</span>
         <span class="stat-value"><?= (int) $summaryStats['occupied_rooms'] ?></span>
+    </div>
+    <div class="card stat-card stat-processing">
+        <span class="stat-label">Partially Free</span>
+        <span class="stat-value"><?= count($partiallyFreeRooms) ?></span>
     </div>
 </div>
 
@@ -346,15 +404,6 @@ require __DIR__ . '/includes/header.php';
                     <label for="search">Room ID Filter</label>
                     <input type="text" id="search" name="search" class="form-input" placeholder="e.g. UB203 or 09B" value="<?= htmlspecialchars($roomSearch, ENT_QUOTES, 'UTF-8') ?>">
                 </div>
-<?php if ($role !== 'SIC_STAFF'): ?>
-                <div class="form-group">
-                    <label for="scope">Room Access Scope</label>
-                    <select id="scope" name="scope" class="form-input">
-                        <option value="all"<?= $scope === 'all' ? ' selected' : '' ?>>All Empty Rooms (Accessible First)</option>
-                        <option value="accessible"<?= $scope === 'accessible' ? ' selected' : '' ?>>Only Rooms I Can Access</option>
-                    </select>
-                </div>
-<?php endif; ?>
             </div>
         </div>
         <button type="submit" class="btn btn-primary">Search Empty Rooms</button>
@@ -371,13 +420,13 @@ require __DIR__ . '/includes/header.php';
     </h2>
 <?php if ($isSearchSubmitted && empty($errors)): ?>
     <div class="alert-success">
-        Found <?= count($emptyRooms) ?> empty classroom(s) for <?= htmlspecialchars($selectedDay, ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars($formatTime($startTimeSql), ENT_QUOTES, 'UTF-8') ?> - <?= htmlspecialchars($formatTime($endTimeSql), ENT_QUOTES, 'UTF-8') ?>.
+        Found <?= count($emptyRooms) ?> fully free and <?= count($partiallyFreeRooms) ?> partially free classroom(s) for <?= htmlspecialchars($selectedDay, ENT_QUOTES, 'UTF-8') ?>, <?= htmlspecialchars($formatTime($startTimeSql), ENT_QUOTES, 'UTF-8') ?> - <?= htmlspecialchars($formatTime($endTimeSql), ENT_QUOTES, 'UTF-8') ?>.
     </div>
 <?php endif; ?>
 <?php if (!empty($errors)): ?>
     <p class="empty-message">Fix the filter errors above to view available classrooms.</p>
 <?php elseif (empty($emptyRooms)): ?>
-    <p class="empty-message">No empty classrooms match your selected day, time slot, and access filter.</p>
+    <p class="empty-message">No empty classrooms match your selected day, time slot, and filters.</p>
 <?php else: ?>
     <div class="table-wrap">
         <table class="table">
@@ -396,12 +445,12 @@ require __DIR__ . '/includes/header.php';
                     <td><?= htmlspecialchars((string) $room['room_id'], ENT_QUOTES, 'UTF-8') ?></td>
                     <td><?= (int) $room['capacity'] ?> seats</td>
                     <td>
-<?php if ($role === 'SIC_STAFF'): ?>
+<?php if ($isAdmin): ?>
+                        <span class="badge badge-processing">Admin Access</span>
+<?php elseif ($role === 'SIC_STAFF'): ?>
                         <span class="badge badge-processing">Staff Access</span>
-<?php elseif ((int) $room['has_access'] === 1): ?>
-                        <span class="badge badge-solved">Accessible</span>
 <?php else: ?>
-                        <span class="badge badge-pending">No Access</span>
+                        <span class="badge badge-solved">Accessible</span>
 <?php endif; ?>
                     </td>
                     <td>
@@ -422,7 +471,60 @@ require __DIR__ . '/includes/header.php';
 
 <section class="card dashboard-section">
     <h2 class="section-title">
-        <?= $role === 'SIC_STAFF' ? 'Room Class Schedule' : 'Your Accessible Rooms Schedule' ?> (<?= htmlspecialchars($selectedDay, ENT_QUOTES, 'UTF-8') ?>)
+        Partially Free Classrooms
+<?php if ($startTimeSql !== null && $endTimeSql !== null && empty($errors)): ?>
+        (30+ min free during <?= htmlspecialchars($formatTime($startTimeSql), ENT_QUOTES, 'UTF-8') ?> - <?= htmlspecialchars($formatTime($endTimeSql), ENT_QUOTES, 'UTF-8') ?>)
+<?php endif; ?>
+    </h2>
+<?php if (!empty($errors)): ?>
+    <p class="empty-message">Fix the filter errors above to view partially free classrooms.</p>
+<?php elseif (empty($partiallyFreeRooms)): ?>
+    <p class="empty-message">No partially free classrooms (30+ minutes) found inside your selected time slot.</p>
+<?php else: ?>
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Room ID</th>
+                    <th>Capacity</th>
+                    <th>Access</th>
+                    <th>Free Window Inside Slot</th>
+                    <th>Class During Your Slot</th>
+                    <th>Classes on <?= htmlspecialchars($selectedDay, ENT_QUOTES, 'UTF-8') ?></th>
+                </tr>
+            </thead>
+            <tbody>
+<?php foreach ($partiallyFreeRooms as $partialRoom): ?>
+                <tr>
+                    <td><?= htmlspecialchars((string) $partialRoom['room_id'], ENT_QUOTES, 'UTF-8') ?></td>
+                    <td><?= (int) $partialRoom['capacity'] ?> seats</td>
+                    <td>
+<?php if ($isAdmin): ?>
+                        <span class="badge badge-processing">Admin Access</span>
+<?php elseif ($role === 'SIC_STAFF'): ?>
+                        <span class="badge badge-processing">Staff Access</span>
+<?php else: ?>
+                        <span class="badge badge-solved">Accessible</span>
+<?php endif; ?>
+                    </td>
+                    <td>
+<?php foreach ($partialRoom['window_labels'] as $windowLabel): ?>
+                        <span class="badge badge-ready"><?= htmlspecialchars($windowLabel, ENT_QUOTES, 'UTF-8') ?></span>
+<?php endforeach; ?>
+                    </td>
+                    <td><?= htmlspecialchars(implode(', ', $partialRoom['busy_labels']), ENT_QUOTES, 'UTF-8') ?></td>
+                    <td><?= (int) $partialRoom['classes_today'] ?></td>
+                </tr>
+<?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+<?php endif; ?>
+</section>
+
+<section class="card dashboard-section">
+    <h2 class="section-title">
+        Room Class Schedule (<?= htmlspecialchars($selectedDay, ENT_QUOTES, 'UTF-8') ?>)
     </h2>
 <?php if (!empty($errors)): ?>
     <p class="empty-message">Fix the filter errors above to view class schedules.</p>
@@ -450,7 +552,7 @@ require __DIR__ . '/includes/header.php';
                     <td><?= htmlspecialchars($formatTime((string) $schedule['end_time']), ENT_QUOTES, 'UTF-8') ?></td>
                     <td><?= htmlspecialchars((string) $schedule['source'], ENT_QUOTES, 'UTF-8') ?></td>
                     <td>
-<?php if ((int) $schedule['overlaps_slot'] === 1): ?>
+<?php if ((string) $schedule['start_time'] < $endTimeSql && (string) $schedule['end_time'] > $startTimeSql): ?>
                         <span class="badge badge-pending">Occupied in Slot</span>
 <?php else: ?>
                         <span class="badge badge-solved">Other Time</span>
