@@ -23,6 +23,7 @@ $extraCss = $extraCss ?? null;
             <nav class="nav">
                 <a href="index.php">Dashboard</a>
                 <a href="rooms.php">Empty Rooms</a>
+                <a href="new_ticket.php">New Ticket</a>
                 <a href="canteen.php">Canteen</a>
 <?php if (isset($_SESSION['name'])): ?>
                 <span class="nav-user"><?= htmlspecialchars($_SESSION['name']) ?></span>
