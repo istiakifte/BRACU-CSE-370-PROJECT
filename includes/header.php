@@ -23,6 +23,11 @@ $extraCss = $extraCss ?? null;
             <nav class="nav">
                 <a href="index.php">Dashboard</a>
                 <a href="rooms.php">Empty Rooms</a>
+<?php if (isset($_SESSION['role']) && $_SESSION['role'] === 'STUDENT'): ?>
+                <a href="request_document.php">Document Requests</a>
+<?php elseif (isset($_SESSION['role']) && $_SESSION['role'] === 'SIC_STAFF'): ?>
+                <a href="manage_requests.php">Document Requests</a>
+<?php endif; ?>
                 <a href="new_ticket.php">New Ticket</a>
                 <a href="canteen.php">Canteen</a>
 <?php if (isset($_SESSION['name'])): ?>

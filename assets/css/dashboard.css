@@ -135,10 +135,75 @@
     color: var(--primary);
 }
 
+.stats-grid-5 {
+    grid-template-columns: repeat(5, 1fr);
+}
+
+.stat-rejected {
+    border-left-color: #991b1b;
+}
+
 .badge-solved,
-.badge-ready {
+.badge-ready,
+.badge-completed {
     background: #f0fdf4;
     color: var(--success);
+}
+
+.badge-rejected {
+    background: #fef2f2;
+    color: #991b1b;
+}
+
+.doc-request-form {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.doc-filter-form {
+    display: flex;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.doc-form-field {
+    flex: 1 1 220px;
+    margin-bottom: 0;
+}
+
+.doc-filter-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.doc-action-group {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.inline-form {
+    display: inline;
+    margin: 0;
+}
+
+.btn-sm {
+    padding: 6px 12px;
+    font-size: 0.82rem;
+}
+
+.btn-success {
+    background: var(--success);
+    color: #fff;
+}
+
+.btn-danger {
+    background: var(--danger);
+    color: #fff;
 }
 
 .empty-message {
@@ -152,7 +217,8 @@
 }
 
 @media (max-width: 900px) {
-    .stats-grid {
+    .stats-grid,
+    .stats-grid-5 {
         grid-template-columns: repeat(2, 1fr);
     }
 
@@ -162,7 +228,8 @@
 }
 
 @media (max-width: 640px) {
-    .stats-grid {
+    .stats-grid,
+    .stats-grid-5 {
         grid-template-columns: 1fr;
     }
 
