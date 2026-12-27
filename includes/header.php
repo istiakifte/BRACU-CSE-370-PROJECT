@@ -28,6 +28,9 @@ $extraCss = $extraCss ?? null;
 <?php elseif (isset($_SESSION['role']) && $_SESSION['role'] === 'SIC_STAFF'): ?>
                 <a href="manage_requests.php">Document Requests</a>
 <?php endif; ?>
+<?php if (!empty($_SESSION['is_admin'])): ?>
+                <a href="admin_analytics.php">Admin Analytics</a>
+<?php endif; ?>
                 <a href="new_ticket.php">New Ticket</a>
                 <a href="canteen.php">Canteen</a>
 <?php if (isset($_SESSION['name'])): ?>
