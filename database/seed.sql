@@ -6,6 +6,7 @@ INSERT INTO ADMIN (admin_id, name, access_level, username, password_hash) VALUES
 
 INSERT INTO DEPARTMENT (dept_id, dept_name) VALUES
 (1, 'Computer Science and Engineering'), (2, 'Registrar Office'), (3, 'Accounts');
+INSERT INTO DEPARTMENT (dept_name) VALUES ('IT');
 
 INSERT INTO `USER` (user_id, bracu_id, email, name, password_hash, role, dept_id, admin_id) VALUES
 (1, '00000001', 'student1@example.com', 'Test Student', '$2y$10$jBXQAtSWx1TE8w/wY5YL7eGmlp9rfAIMVfO/KHlufuKXqozuxVbjS', 'STUDENT', 1, NULL),
