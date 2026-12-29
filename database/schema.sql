@@ -230,12 +230,31 @@ END$$
 
 CREATE TRIGGER trg_ticket_after_update AFTER UPDATE ON TICKET FOR EACH ROW
 BEGIN
+    DECLARE v_max INT;
+    DECLARE v_next INT;
+    DECLARE v_author INT;
+
     IF NEW.status <> OLD.status THEN
+        SELECT MAX(log_id) INTO v_max FROM TICKET_LOG WHERE ticket_id = NEW.ticket_id;
+        IF v_max IS NULL THEN
+            SET v_next = 1;
+        ELSE
+            SET v_next = v_max + 1;
+        END IF;
+
+        IF NEW.managed_by IS NULL THEN
+            SET v_author = NEW.student_id;
+        ELSE
+            SET v_author = NEW.managed_by;
+        END IF;
+
         INSERT INTO TICKET_LOG (ticket_id, log_id, comment, commented_by)
-        SELECT NEW.ticket_id, COALESCE(MAX(log_id), 0) + 1,
-               CONCAT('Status changed from ', OLD.status, ' to ', NEW.status),
-               COALESCE(NEW.managed_by, NEW.student_id)
-        FROM TICKET_LOG WHERE ticket_id = NEW.ticket_id;
+        VALUES (
+            NEW.ticket_id,
+            v_next,
+            CONCAT('Status changed from ', OLD.status, ' to ', NEW.status),
+            v_author
+        );
 
         INSERT INTO NOTIFICATION (message, user_id)
         VALUES (CONCAT('Ticket #', NEW.ticket_id, ' is now ', NEW.status), NEW.student_id);
