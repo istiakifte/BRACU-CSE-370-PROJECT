@@ -32,6 +32,7 @@ $extraCss = $extraCss ?? null;
                 <a href="admin_analytics.php">Admin Analytics</a>
 <?php endif; ?>
                 <a href="new_ticket.php">New Ticket</a>
+                <a href="tickets.php">Tickets</a>
                 <a href="canteen.php">Canteen</a>
 <?php if (isset($_SESSION['name'])): ?>
                 <span class="nav-user"><?= htmlspecialchars($_SESSION['name']) ?></span>
