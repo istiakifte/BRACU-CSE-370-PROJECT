@@ -34,6 +34,7 @@ $extraCss = $extraCss ?? null;
                 <a href="new_ticket.php">New Ticket</a>
                 <a href="tickets.php">Tickets</a>
                 <a href="canteen.php">Canteen</a>
+                <a href="lost_found.php">Lost &amp; Found</a>
 <?php if (isset($_SESSION['name'])): ?>
                 <span class="nav-user"><?= htmlspecialchars($_SESSION['name']) ?></span>
                 <a href="logout.php">Logout</a>
