@@ -37,8 +37,7 @@ $selectedDay = $_GET['day'] ?? $currentDay;
 $startTimeInput = trim((string) ($_GET['start_time'] ?? $defaultStartTime));
 $endTimeInput = trim((string) ($_GET['end_time'] ?? $defaultEndTime));
 $minCapacityInput = trim((string) ($_GET['min_capacity'] ?? ''));
-$roomSearch = trim((string) ($_GET['search'] ?? ''));
-$isSearchSubmitted = isset($_GET['day']) || isset($_GET['start_time']) || isset($_GET['end_time']) || isset($_GET['min_capacity']) || isset($_GET['search']);
+$isSearchSubmitted = isset($_GET['day']) || isset($_GET['start_time']) || isset($_GET['end_time']) || isset($_GET['min_capacity']);
 
 $errors = [];
 
@@ -74,8 +73,6 @@ if ($minCapacityInput !== '') {
         $errors[] = 'Minimum capacity must be a non-negative whole number.';
     }
 }
-
-$roomSearchLike = '%' . $roomSearch . '%';
 
 $summaryStats = [
     'total_rooms' => 0,
@@ -154,7 +151,6 @@ if (empty($errors)) {
             ON user_access.room_id = ROOM.room_id
             AND user_access.student_id = :uid
         WHERE (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
-            AND (:room_search = '' OR UPPER(ROOM.room_id) LIKE UPPER(:room_search_like))
             AND NOT EXISTS (
                 SELECT CLASS_SCHEDULE.schedule_id
                 FROM CLASS_SCHEDULE
@@ -172,8 +168,6 @@ if (empty($errors)) {
         ':uid' => $userId,
         ':min_capacity' => $minCapacity,
         ':min_capacity_val' => $minCapacity,
-        ':room_search' => $roomSearch,
-        ':room_search_like' => $roomSearchLike,
         ':day_of_week' => $selectedDay,
         ':end_time' => $endTimeSql,
         ':start_time' => $startTimeSql,
@@ -201,7 +195,6 @@ if (empty($errors)) {
             AND CLASS_SCHEDULE.start_time < :end_partial
             AND CLASS_SCHEDULE.end_time > :start_partial
             AND (:min_capacity_partial = 0 OR ROOM.capacity >= :min_capacity_partial_val)
-            AND (:room_search_partial = '' OR UPPER(ROOM.room_id) LIKE UPPER(:room_search_partial_like))
         ORDER BY user_access.student_id DESC, ROOM.room_id ASC, CLASS_SCHEDULE.start_time ASC
     ");
     $stmt->execute([
@@ -212,8 +205,6 @@ if (empty($errors)) {
         ':start_partial' => $startTimeSql,
         ':min_capacity_partial' => $minCapacity,
         ':min_capacity_partial_val' => $minCapacity,
-        ':room_search_partial' => $roomSearch,
-        ':room_search_partial_like' => $roomSearchLike,
     ]);
     $busyRows = $stmt->fetchAll();
 
@@ -320,7 +311,6 @@ if (empty($errors)) {
         INNER JOIN ROOM ON ROOM.room_id = CLASS_SCHEDULE.room_id
         WHERE CLASS_SCHEDULE.day_of_week = :day_of_week
             AND (:min_capacity = 0 OR ROOM.capacity >= :min_capacity_val)
-            AND (:room_search = '' OR UPPER(ROOM.room_id) LIKE UPPER(:room_search_like))
         ORDER BY ROOM.room_id ASC, CLASS_SCHEDULE.start_time ASC
         LIMIT 50
     ");
@@ -328,8 +318,6 @@ if (empty($errors)) {
         ':day_of_week' => $selectedDay,
         ':min_capacity' => $minCapacity,
         ':min_capacity_val' => $minCapacity,
-        ':room_search' => $roomSearch,
-        ':room_search_like' => $roomSearchLike,
     ]);
     $scheduleRows = $stmt->fetchAll();
 }
@@ -399,10 +387,6 @@ require __DIR__ . '/includes/header.php';
                 <div class="form-group">
                     <label for="min_capacity">Minimum Capacity</label>
                     <input type="number" id="min_capacity" name="min_capacity" class="form-input" min="0" step="1" placeholder="Any capacity" value="<?= htmlspecialchars($minCapacityInput, ENT_QUOTES, 'UTF-8') ?>">
-                </div>
-                <div class="form-group">
-                    <label for="search">Room ID Filter</label>
-                    <input type="text" id="search" name="search" class="form-input" placeholder="e.g. UB203 or 09B" value="<?= htmlspecialchars($roomSearch, ENT_QUOTES, 'UTF-8') ?>">
                 </div>
             </div>
         </div>
